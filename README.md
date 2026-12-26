@@ -1,32 +1,41 @@
 <p align="center">
-  <img src="assets/icon.png" alt="ALX Media Fetch Icon" width="96" height="96" />
+  <img src="assets/icon.png" alt="ALX Media Fetch Icon" width="110" height="110" />
 </p>
 
 <h1 align="center">ALX Media Fetch</h1>
 
 <p align="center">
-  A clean, Arabic-friendly desktop media downloader powered by <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and PySide6.<br/>
-  Queue downloads, drag-and-drop URLs, toggle full playlist downloads, and stop cleanly anytime.
+  A fast, 100% open-source, privacy-first desktop media downloader powered by <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and PySide6.<br/>
+  Preview thumbnails & real 4K/2K/HD sizes before downloading, embed Arabic/English subtitles, trim clips by timestamp, and update the engine with one click.
 </p>
 
 <p align="center">
+  <img src="https://img.shields.io/badge/Version-2.0.0-3FB950" alt="Version 2.0.0" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/GUI-PySide6-41CD52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
 </p>
 
-## Features
+## Why ALX Media Fetch?
 
-- **Queue-based downloads**: Add multiple URLs via paste, Enter, or drag-and-drop — downloads run sequentially in a background `QThread` with live speed and progress.
-- **Quality & audio presets**: Quick selection for `1080p`, `720p`, `480p` (MP4), or **Audio Only (MP3)**.
-- **Optional Playlist mode**: Toggle the playlist checkbox to download full playlists with an overall progress counter, or keep it off to grab single videos cleanly.
-- **Clean cancellation & resume**: Stops `yt-dlp` and its child `ffmpeg` process tree cleanly without leaving zombie processes; re-adding a stopped link resumes from the `.part` file.
-- **Optional per-site cookies**: Automatically detects local cookie files (`yt_cookies.txt`, `fb_cookies.txt`, `ig_cookies.txt`, `tiktok_cookies.txt`, `x_cookies.txt`) placed next to the app if you need to download private or age-restricted media.
-- **Remembers preferences**: Saves your preferred output folder and quality preset automatically via `QSettings`.
+- **100% Open Source & Zero Tracking**: No ads, no telemetry, no hidden background services — every line of code is open under the MIT license.
+- **1,000+ Supported Sites**: Not limited to YouTube — works across YouTube, Facebook, Instagram, TikTok, X, Vimeo, and any site supported by `yt-dlp`.
+- **Built in Egypt, Arabic-First UI**: Clean native Arabic interface designed for everyday speed and clarity.
+
+## Features (v2.0.0)
+
+- **Rich Visual Queue Cards**: Paste or drag-and-drop any link to preview its **thumbnail, title, channel, duration, and estimated file sizes** per resolution before downloading.
+- **Up to 4K (2160p) & Multi-Format Audio**: Automatically detects real available qualities (`4K 2160p`, `2K 1440p`, `1080p`, `720p`, `480p`, `360p`) plus **MP3, M4A, and WAV** audio extraction.
+- **Arabic & English Subtitles**: One-click checkbox to download and embed `.srt` subtitles automatically.
+- **Clip / Trim by Timestamp**: Download only a specific time slice (e.g., `01:20` to `03:45`) of long videos without downloading the entire file.
+- **One-Click Engine Update (`yt-dlp`)**: Update `yt-dlp` directly from inside the app whenever platforms change their APIs — no need to wait for a new app release.
+- **Optional Full Playlist Mode**: Toggle playlist downloads on or off with an overall playlist progress tracker.
+- **Clean Stop & Resume**: Terminates `yt-dlp` and `ffmpeg` cleanly without zombie processes, and resumes stopped links from `.part` files.
+- **Optional Per-Site Cookies**: Drop `yt_cookies.txt`, `fb_cookies.txt`, `ig_cookies.txt`, `tiktok_cookies.txt`, or `x_cookies.txt` next to the app for private or age-restricted links.
 
 ## Screenshot
 
-<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch before pushing -->
+<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch v2.0.0 before pushing -->
 ![ALX Media Fetch Screenshot](assets/screenshot.png)
 
 ## Download (Windows)
@@ -35,7 +44,7 @@
 2. Download `ALX_Media_Fetch.exe` from the latest release.
 3. Run it directly.
 
-> **First-run note:** To keep the executable lightweight, the standalone Windows build automatically downloads the latest official `yt-dlp.exe` and `ffmpeg.exe` once on first run into `%LOCALAPPDATA%\ALXMediaTools`. Subsequent runs work offline without re-downloading tools.
+> **First-run note:** To keep the executable lightweight, the standalone Windows build downloads the latest official `yt-dlp.exe` and `ffmpeg.exe` once on first run into `%LOCALAPPDATA%\ALXMediaTools`. Subsequent runs work offline without re-downloading tools.
 
 ## Run from Source (Windows / macOS / Linux)
 
@@ -59,15 +68,7 @@ The executable will be generated in `dist/ALX_Media_Fetch.exe`.
 
 ## Optional: Using Cookies for Private / Age-Restricted Links
 
-If a site requires login, export cookies in Netscape format and place the file next to the app using the matching name:
-
-- YouTube: `yt_cookies.txt`
-- Facebook: `fb_cookies.txt`
-- Instagram: `ig_cookies.txt`
-- TikTok: `tiktok_cookies.txt`
-- X (Twitter): `x_cookies.txt`
-
-> **Security warning:** Never share or commit your `*_cookies.txt` files — they contain active session credentials. They are excluded by default in `.gitignore`.
+Export cookies in Netscape format and place the file next to the app using the matching name (`yt_cookies.txt`, `fb_cookies.txt`, `ig_cookies.txt`, `tiktok_cookies.txt`, or `x_cookies.txt`). Never share or commit `*_cookies.txt` files — they are excluded by default in `.gitignore`.
 
 ## Credits & License
 
@@ -76,4 +77,4 @@ If a site requires login, export cookies in Netscape format and place the file n
 
 ---
 
-Built by [Yousef Ahmed Samir](https://github.com/yousefasamir71) · More free tools at [yousef.alxfff.com/app-store](https://yousef.alxfff.com/app-store)
+Built in Egypt by [Yousef Ahmed Samir](https://github.com/yousefasamir71) · More free tools at [yousef.alxfff.com/app-store](https://yousef.alxfff.com/app-store)
