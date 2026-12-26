@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.1.0-3FB950" alt="Version 2.1.0" />
+  <img src="https://img.shields.io/badge/Version-2.1.1-3FB950" alt="Version 2.1.1" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/GUI-PySide6-41CD52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
@@ -22,7 +22,7 @@
 - **1,000+ Supported Sites**: Works across YouTube, Facebook, Instagram, TikTok, X, Vimeo, and any site supported by `yt-dlp`.
 - **Built in Egypt · Bilingual UI**: Instant live switching between **Arabic (RTL)** and **English (LTR)**, plus **Dark & Light** themes.
 
-## Features (v2.1.0)
+## Features (v2.1.1)
 
 - **Rich Visual Queue Cards**: Paste or drag-and-drop any link to preview its **thumbnail, title, channel, duration, and estimated file sizes** per resolution before downloading.
 - **Up to 4K (2160p) & Multi-Format Audio**: Automatically detects real available qualities (`4K 2160p`, `2K 1440p`, `1080p`, `720p`, `480p`, `360p`) plus **MP3, M4A, and WAV** audio extraction.
@@ -36,7 +36,7 @@
 
 ## Screenshot
 
-<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch v2.1.0 before pushing -->
+<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch v2.1.1 before pushing -->
 ![ALX Media Fetch Screenshot](assets/screenshot.png)
 
 ## Download (Windows)

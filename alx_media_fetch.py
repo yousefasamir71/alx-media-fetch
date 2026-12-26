@@ -49,7 +49,7 @@ else:
         pass
 
 APP_NAME = "ALX Media Fetch"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.1.1"
 DEV_CREDIT = "Developed by Eng. Yousef Samir"
 ICON_NAME = "assets/icon.ico"
 LOGO_PNG_NAME = "assets/icon.png"
@@ -101,6 +101,15 @@ TRANSLATIONS = {
         "folder_btn": "📁 مكان الحفظ",
         "playlist_chk": "🎬 قائمة كاملة (Playlist)",
         "subs_chk": "💬 ترجمة (عربي / إنجليزي)",
+        "auto_dl_chk": "⚡ تحميل تلقائي عند اللصق",
+        "auto_dl_tip": "عند التفعيل: يبدأ التحميل تلقائياً فور لصق أو إضافة أي رابط بالجودة الافتراضية",
+        "card_btn_dl": "⬇️ تحميل",
+        "card_btn_stop": "⏹ إيقاف",
+        "card_btn_retry": "🔄 إعادة التحميل",
+        "card_btn_again": "🔄 تحميل مجدداً",
+        "card_btn_wait": "⏳ انتظار…",
+        "menu_retry": "🔄 إعادة التحميل",
+        "set_auto_dl": "⚡ بدء التحميل تلقائياً فور لصق أو إضافة رابط",
         "trim_lbl": "✂️ قص:",
         "trim_start_ph": "من 00:00",
         "trim_end_ph": "إلى 00:00",
@@ -177,6 +186,15 @@ TRANSLATIONS = {
         "folder_btn": "📁 Save Folder",
         "playlist_chk": "🎬 Full Playlist",
         "subs_chk": "💬 Subtitles (AR / EN)",
+        "auto_dl_chk": "⚡ Auto-download on paste",
+        "auto_dl_tip": "When enabled, pasted or added URLs start downloading automatically with the default quality",
+        "card_btn_dl": "⬇️ Download",
+        "card_btn_stop": "⏹ Stop",
+        "card_btn_retry": "🔄 Retry",
+        "card_btn_again": "🔄 Again",
+        "card_btn_wait": "⏳ Queued…",
+        "menu_retry": "🔄 Retry Download",
+        "set_auto_dl": "⚡ Auto-start download immediately when adding/pasting a URL",
         "trim_lbl": "✂️ Trim:",
         "trim_start_ph": "Start 00:00",
         "trim_end_ph": "End 00:00",
@@ -718,6 +736,8 @@ class DownloadWorker(QThread):
         cmd += cookie_args_for(self.url, self.browser_cookies)
         log("CMD> " + " ".join(cmd))
 
+        proc_env = os.environ.copy()
+        proc_env["PYTHONIOENCODING"] = "utf-8"
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -725,6 +745,7 @@ class DownloadWorker(QThread):
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=proc_env,
             creationflags=CREATE_NO_WINDOW,
         )
         self._proc = proc
@@ -794,7 +815,7 @@ class DownloadWorker(QThread):
 # ══════════════════════════════════════════════════════════════════════
 
 class SettingsDialog(QDialog):
-    def __init__(self, parent, lang, theme, max_concurrent, browser_cookies, sponsorblock):
+    def __init__(self, parent, lang, theme, max_concurrent, browser_cookies, sponsorblock, auto_download=False):
         super().__init__(parent)
         tr = TRANSLATIONS[lang]
         self.setWindowTitle(tr["settings_title"])
@@ -844,6 +865,10 @@ class SettingsDialog(QDialog):
         self.sponsor_chk.setChecked(bool(sponsorblock))
         lay.addWidget(self.sponsor_chk)
 
+        self.auto_dl_chk = QCheckBox(tr["set_auto_dl"])
+        self.auto_dl_chk.setChecked(bool(auto_download))
+        lay.addWidget(self.auto_dl_chk)
+
         btns = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         btns.accepted.connect(self.accept)
         btns.rejected.connect(self.reject)
@@ -856,6 +881,7 @@ class SettingsDialog(QDialog):
             "max_concurrent": self.concurrent_spin.value(),
             "browser_cookies": self.browser_combo.currentData(),
             "sponsorblock": self.sponsor_chk.isChecked(),
+            "auto_download": self.auto_dl_chk.isChecked(),
         }
 
 
@@ -934,38 +960,35 @@ class QueueCardWidget(QFrame):
         actions.setSpacing(6)
         actions.setAlignment(Qt.AlignVCenter)
 
-        top_acts = QHBoxLayout()
-        top_acts.setSpacing(5)
-        self.btn_dl = QPushButton("⬇️")
-        self.btn_dl.setObjectName("iconBtnPrimary")
-        self.btn_dl.setFixedSize(32, 30)
+        self.btn_dl = QPushButton(TRANSLATIONS[lang]["card_btn_dl"])
+        self.btn_dl.setObjectName("cardDlBtn")
+        self.btn_dl.setMinimumWidth(116)
+        self.btn_dl.setFixedHeight(32)
         self.btn_dl.clicked.connect(lambda: self.action_clicked.emit(self.item_id))
 
+        bot_acts = QHBoxLayout()
+        bot_acts.setSpacing(6)
         self.btn_open = QPushButton("📂")
         self.btn_open.setObjectName("iconBtn")
-        self.btn_open.setFixedSize(32, 30)
+        self.btn_open.setFixedSize(34, 28)
         self.btn_open.setEnabled(False)
         self.btn_open.clicked.connect(lambda: self.open_clicked.emit(self.item_id))
 
-        top_acts.addWidget(self.btn_dl)
-        top_acts.addWidget(self.btn_open)
-
-        bot_acts = QHBoxLayout()
-        bot_acts.setSpacing(5)
         self.btn_copy = QPushButton("🔗")
         self.btn_copy.setObjectName("iconBtn")
-        self.btn_copy.setFixedSize(32, 30)
+        self.btn_copy.setFixedSize(34, 28)
         self.btn_copy.clicked.connect(lambda: self.copy_clicked.emit(self.item_id))
 
         self.btn_del = QPushButton("🗑️")
         self.btn_del.setObjectName("iconBtnDanger")
-        self.btn_del.setFixedSize(32, 30)
+        self.btn_del.setFixedSize(34, 28)
         self.btn_del.clicked.connect(lambda: self.remove_clicked.emit(self.item_id))
 
+        bot_acts.addWidget(self.btn_open)
         bot_acts.addWidget(self.btn_copy)
         bot_acts.addWidget(self.btn_del)
 
-        actions.addLayout(top_acts)
+        actions.addWidget(self.btn_dl)
         actions.addLayout(bot_acts)
         root.addLayout(actions)
 
@@ -1012,13 +1035,25 @@ class QueueCardWidget(QFrame):
         self.quality_combo.setEnabled(not is_dl)
         self.btn_del.setEnabled(not is_dl)
         if is_dl:
-            self.btn_dl.setText("⏹")
-            self.btn_dl.setObjectName("iconBtnDanger")
+            self.btn_dl.setText(tr["card_btn_stop"])
+            self.btn_dl.setObjectName("cardStopBtn")
             self.btn_dl.setEnabled(True)
+        elif state in ("failed", "stopped"):
+            self.btn_dl.setText(tr["card_btn_retry"])
+            self.btn_dl.setObjectName("cardRetryBtn")
+            self.btn_dl.setEnabled(True)
+        elif state == "done":
+            self.btn_dl.setText(tr["card_btn_again"])
+            self.btn_dl.setObjectName("cardAgainBtn")
+            self.btn_dl.setEnabled(True)
+        elif state == "waiting":
+            self.btn_dl.setText(tr["card_btn_wait"])
+            self.btn_dl.setObjectName("cardDlBtn")
+            self.btn_dl.setEnabled(False)
         else:
-            self.btn_dl.setText("⬇️")
-            self.btn_dl.setObjectName("iconBtnPrimary")
-            self.btn_dl.setEnabled(state != "waiting")
+            self.btn_dl.setText(tr["card_btn_dl"])
+            self.btn_dl.setObjectName("cardDlBtn")
+            self.btn_dl.setEnabled(True)
         self.btn_dl.style().unpolish(self.btn_dl)
         self.btn_dl.style().polish(self.btn_dl)
 
@@ -1074,6 +1109,17 @@ QPushButton#iconBtnPrimary { background: #238636; color: #ffffff; border-radius:
 QPushButton#iconBtnPrimary:hover { background: #2ea043; }
 QPushButton#iconBtnDanger { background: #3a1e28; color: #ff8a9b; border-radius: 7px; padding: 0px; font-size: 14px; }
 QPushButton#iconBtnDanger:hover { background: #522736; }
+QPushButton#langBtn { background: #262636; color: #e8e8f0; border-radius: 9px; padding: 4px 12px; font-size: 13px; font-weight: 700; }
+QPushButton#langBtn:hover { background: #36364d; }
+QPushButton#cardDlBtn { background: #238636; color: #ffffff; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardDlBtn:hover { background: #2ea043; }
+QPushButton#cardDlBtn:disabled { background: #233329; color: #6f8a77; }
+QPushButton#cardStopBtn { background: #3a1e28; color: #ff8a9b; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardStopBtn:hover { background: #522736; }
+QPushButton#cardRetryBtn { background: #9e6a03; color: #ffffff; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardRetryBtn:hover { background: #bb8009; }
+QPushButton#cardAgainBtn { background: #262636; color: #cfcfe0; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
+QPushButton#cardAgainBtn:hover { background: #36364d; }
 QCheckBox { color: #cfcfe0; spacing: 7px; font-size: 12px; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #3d3d55; background: #14141d; }
 QCheckBox::indicator:checked { background: #4f8cff; border-color: #6b9dff; }
@@ -1125,6 +1171,17 @@ QPushButton#iconBtnPrimary { background: #1f883d; color: #ffffff; border: none; 
 QPushButton#iconBtnPrimary:hover { background: #1a7f37; }
 QPushButton#iconBtnDanger { background: #ffebe9; color: #cf222e; border: 1px solid #ff8182; border-radius: 7px; padding: 0px; font-size: 14px; }
 QPushButton#iconBtnDanger:hover { background: #ffd7d5; }
+QPushButton#langBtn { background: #eaeef2; color: #1f2328; border: 1px solid #d0d7de; border-radius: 9px; padding: 4px 12px; font-size: 13px; font-weight: 700; }
+QPushButton#langBtn:hover { background: #d8dee4; }
+QPushButton#cardDlBtn { background: #1f883d; color: #ffffff; border: none; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardDlBtn:hover { background: #1a7f37; }
+QPushButton#cardDlBtn:disabled { background: #94d3a2; color: #ffffff; }
+QPushButton#cardStopBtn { background: #ffebe9; color: #cf222e; border: 1px solid #ff8182; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardStopBtn:hover { background: #ffd7d5; }
+QPushButton#cardRetryBtn { background: #bf8700; color: #ffffff; border: none; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 700; }
+QPushButton#cardRetryBtn:hover { background: #9a6700; }
+QPushButton#cardAgainBtn { background: #eaeef2; color: #1f2328; border: 1px solid #d0d7de; border-radius: 8px; padding: 4px 10px; font-size: 12px; font-weight: 600; }
+QPushButton#cardAgainBtn:hover { background: #d8dee4; }
 QCheckBox { color: #1f2328; spacing: 7px; font-size: 12px; }
 QCheckBox::indicator { width: 16px; height: 16px; border-radius: 4px; border: 1px solid #afb8c1; background: #ffffff; }
 QCheckBox::indicator:checked { background: #0969da; border-color: #0969da; }
@@ -1191,6 +1248,7 @@ class App(QWidget):
         self.max_concurrent = max(1, min(3, int(self.settings.value("max_concurrent", 2))))
         self.browser_cookies = str(self.settings.value("browser_cookies", "none") or "none")
         self.sponsorblock = self.settings.value("sponsorblock", False, type=bool)
+        self.auto_download = self.settings.value("auto_download", False, type=bool)
 
         self.active_workers = {}   # item_id -> DownloadWorker
         self.active_pcts = {}      # item_id -> int
@@ -1244,11 +1302,15 @@ class App(QWidget):
         self.settings_btn = QPushButton()
         self.settings_btn.setFixedHeight(34)
         self.theme_btn = QPushButton("☀️" if self.theme == "dark" else "🌙")
-        self.theme_btn.setFixedSize(34, 34)
+        self.theme_btn.setObjectName("iconBtn")
+        self.theme_btn.setFixedSize(36, 34)
         self.lang_btn = QPushButton()
-        self.lang_btn.setFixedSize(44, 34)
+        self.lang_btn.setObjectName("langBtn")
+        self.lang_btn.setMinimumWidth(64)
+        self.lang_btn.setFixedHeight(34)
         self.about_btn = QPushButton("ⓘ")
-        self.about_btn.setFixedSize(34, 34)
+        self.about_btn.setObjectName("iconBtn")
+        self.about_btn.setFixedSize(36, 34)
 
         header.addWidget(self.update_btn)
         header.addWidget(self.settings_btn)
@@ -1296,6 +1358,7 @@ class App(QWidget):
         opts_row.setSpacing(12)
         self.playlist_chk = QCheckBox()
         self.subs_chk = QCheckBox()
+        self.auto_dl_chk = QCheckBox()
         self.trim_lbl = QLabel()
         self.trim_start = QLineEdit()
         self.trim_start.setFixedWidth(92)
@@ -1306,6 +1369,7 @@ class App(QWidget):
 
         opts_row.addWidget(self.playlist_chk)
         opts_row.addWidget(self.subs_chk)
+        opts_row.addWidget(self.auto_dl_chk)
         opts_row.addStretch()
         opts_row.addWidget(self.trim_lbl)
         opts_row.addWidget(self.trim_start)
@@ -1392,6 +1456,7 @@ class App(QWidget):
         if idx >= 0:
             self.quality.setCurrentIndex(idx)
         self.subs_chk.setChecked(self.settings.value("subtitles", False, type=bool))
+        self.auto_dl_chk.setChecked(self.auto_download)
 
         # Apply initial language & theme
         apply_theme(QApplication.instance(), self.theme)
@@ -1419,6 +1484,7 @@ class App(QWidget):
         self.subs_chk.toggled.connect(
             lambda v: self.settings.setValue("subtitles", v)
         )
+        self.auto_dl_chk.toggled.connect(self._on_auto_dl_toggled)
         self.url.setFocus()
 
     def _tr(self, key):
@@ -1441,6 +1507,8 @@ class App(QWidget):
         self.folder_btn.setText(self._tr("folder_btn"))
         self.playlist_chk.setText(self._tr("playlist_chk"))
         self.subs_chk.setText(self._tr("subs_chk"))
+        self.auto_dl_chk.setText(self._tr("auto_dl_chk"))
+        self.auto_dl_chk.setToolTip(self._tr("auto_dl_tip"))
         self.trim_lbl.setText(self._tr("trim_lbl"))
         self.trim_start.setPlaceholderText(self._tr("trim_start_ph"))
         self.trim_end.setPlaceholderText(self._tr("trim_end_ph"))
@@ -1461,6 +1529,10 @@ class App(QWidget):
         self.theme_btn.setText("☀️" if self.theme == "dark" else "🌙")
         apply_theme(QApplication.instance(), self.theme)
 
+    def _on_auto_dl_toggled(self, checked):
+        self.auto_download = bool(checked)
+        self.settings.setValue("auto_download", self.auto_download)
+
     def toggle_language(self):
         self.lang = "en" if self.lang == "ar" else "ar"
         self.settings.setValue("lang", self.lang)
@@ -1474,6 +1546,7 @@ class App(QWidget):
             max_concurrent=self.max_concurrent,
             browser_cookies=self.browser_cookies,
             sponsorblock=self.sponsorblock,
+            auto_download=self.auto_download,
         )
         if dlg.exec() == QDialog.Accepted:
             vals = dlg.values()
@@ -1482,12 +1555,17 @@ class App(QWidget):
             self.max_concurrent = vals["max_concurrent"]
             self.browser_cookies = vals["browser_cookies"]
             self.sponsorblock = vals["sponsorblock"]
+            self.auto_download = vals["auto_download"]
 
             self.settings.setValue("lang", self.lang)
             self.settings.setValue("theme", self.theme)
             self.settings.setValue("max_concurrent", self.max_concurrent)
             self.settings.setValue("browser_cookies", self.browser_cookies)
             self.settings.setValue("sponsorblock", self.sponsorblock)
+            self.settings.setValue("auto_download", self.auto_download)
+            self.auto_dl_chk.blockSignals(True)
+            self.auto_dl_chk.setChecked(self.auto_download)
+            self.auto_dl_chk.blockSignals(False)
 
             self.theme_btn.setText("☀️" if self.theme == "dark" else "🌙")
             apply_theme(QApplication.instance(), self.theme)
@@ -1613,6 +1691,8 @@ class App(QWidget):
                 d["status"] = "ready"
                 card.set_status("ready")
         self._refresh_buttons()
+        if self.auto_download and d["status"] == "ready":
+            self.queue_single_item(d["id"])
 
     def on_card_action(self, item_id):
         d = self._by_id(item_id)
@@ -1745,7 +1825,8 @@ class App(QWidget):
         if not d:
             return
         menu = QMenu(self)
-        act_dl = menu.addAction(self._tr("menu_dl")) if d["status"] != "downloading" else None
+        dl_lbl = self._tr("menu_retry") if d["status"] in ("failed", "stopped") else self._tr("menu_dl")
+        act_dl = menu.addAction(dl_lbl) if d["status"] != "downloading" else None
         act_stop = menu.addAction(self._tr("menu_stop")) if d["status"] == "downloading" else None
         act_copy = menu.addAction(self._tr("menu_copy"))
         act_del = menu.addAction(self._tr("menu_del")) if d["status"] != "downloading" else None
@@ -1860,7 +1941,7 @@ class App(QWidget):
         text = QApplication.clipboard().text().strip()
         if text:
             self.url.setText(text)
-            self.url.setFocus()
+            self.add_to_queue(text)
         else:
             self.status.setText(self._tr("status_empty_clip"))
 
