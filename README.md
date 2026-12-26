@@ -6,11 +6,11 @@
 
 <p align="center">
   A fast, 100% open-source, privacy-first desktop media downloader powered by <a href="https://github.com/yt-dlp/yt-dlp">yt-dlp</a> and PySide6.<br/>
-  Preview thumbnails & real 4K/2K/HD sizes before downloading, embed Arabic/English subtitles, trim clips by timestamp, and update the engine with one click.
+  Preview thumbnails & real 4K/2K/HD sizes before downloading, run parallel downloads, embed subtitles, trim clips, skip sponsors, and switch Arabic/English or Dark/Light themes live.
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.0.0-3FB950" alt="Version 2.0.0" />
+  <img src="https://img.shields.io/badge/Version-2.1.0-3FB950" alt="Version 2.1.0" />
   <img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+" />
   <img src="https://img.shields.io/badge/GUI-PySide6-41CD52?logo=qt&logoColor=white" alt="PySide6" />
   <img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="MIT License" />
@@ -19,23 +19,24 @@
 ## Why ALX Media Fetch?
 
 - **100% Open Source & Zero Tracking**: No ads, no telemetry, no hidden background services — every line of code is open under the MIT license.
-- **1,000+ Supported Sites**: Not limited to YouTube — works across YouTube, Facebook, Instagram, TikTok, X, Vimeo, and any site supported by `yt-dlp`.
-- **Built in Egypt, Arabic-First UI**: Clean native Arabic interface designed for everyday speed and clarity.
+- **1,000+ Supported Sites**: Works across YouTube, Facebook, Instagram, TikTok, X, Vimeo, and any site supported by `yt-dlp`.
+- **Built in Egypt · Bilingual UI**: Instant live switching between **Arabic (RTL)** and **English (LTR)**, plus **Dark & Light** themes.
 
-## Features (v2.0.0)
+## Features (v2.1.0)
 
 - **Rich Visual Queue Cards**: Paste or drag-and-drop any link to preview its **thumbnail, title, channel, duration, and estimated file sizes** per resolution before downloading.
 - **Up to 4K (2160p) & Multi-Format Audio**: Automatically detects real available qualities (`4K 2160p`, `2K 1440p`, `1080p`, `720p`, `480p`, `360p`) plus **MP3, M4A, and WAV** audio extraction.
+- **Concurrent Downloads (1–3 Parallel Streams)**: Download up to 3 videos simultaneously with per-card progress bars and individual Start/Stop controls.
+- **Browser Cookies Auto-Import**: Select `Firefox`, `Chrome`, `Edge`, `Brave`, `Opera`, or `Vivaldi` in Settings for private/age-restricted videos — or use local `*_cookies.txt` files.
+- **SponsorBlock Integration**: Optional setting to automatically strip in-video sponsor segments on YouTube.
 - **Arabic & English Subtitles**: One-click checkbox to download and embed `.srt` subtitles automatically.
-- **Clip / Trim by Timestamp**: Download only a specific time slice (e.g., `01:20` to `03:45`) of long videos without downloading the entire file.
-- **One-Click Engine Update (`yt-dlp`)**: Update `yt-dlp` directly from inside the app whenever platforms change their APIs — no need to wait for a new app release.
-- **Optional Full Playlist Mode**: Toggle playlist downloads on or off with an overall playlist progress tracker.
-- **Clean Stop & Resume**: Terminates `yt-dlp` and `ffmpeg` cleanly without zombie processes, and resumes stopped links from `.part` files.
-- **Optional Per-Site Cookies**: Drop `yt_cookies.txt`, `fb_cookies.txt`, `ig_cookies.txt`, `tiktok_cookies.txt`, or `x_cookies.txt` next to the app for private or age-restricted links.
+- **Clip / Trim by Timestamp**: Download only a specific time slice (e.g., `01:20` to `03:45`) of long videos.
+- **One-Click Engine Update (`yt-dlp`)**: Update `yt-dlp` directly from inside the app whenever platforms change their APIs.
+- **Optional Full Playlist Mode**: Toggle playlist downloads on or off with progress tracking.
 
 ## Screenshot
 
-<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch v2.0.0 before pushing -->
+<!-- Replace assets/screenshot.png with a fresh screenshot of ALX Media Fetch v2.1.0 before pushing -->
 ![ALX Media Fetch Screenshot](assets/screenshot.png)
 
 ## Download (Windows)
@@ -65,10 +66,6 @@ pyinstaller ALX_Media_Fetch.spec
 ```
 
 The executable will be generated in `dist/ALX_Media_Fetch.exe`.
-
-## Optional: Using Cookies for Private / Age-Restricted Links
-
-Export cookies in Netscape format and place the file next to the app using the matching name (`yt_cookies.txt`, `fb_cookies.txt`, `ig_cookies.txt`, `tiktok_cookies.txt`, or `x_cookies.txt`). Never share or commit `*_cookies.txt` files — they are excluded by default in `.gitignore`.
 
 ## Credits & License
 
