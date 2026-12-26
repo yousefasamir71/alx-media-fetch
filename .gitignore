@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+env/
+
+# PyInstaller
+build/
+dist/
+*.manifest
+
+# Secrets & Cookies (NEVER commit cookies or session files!)
+.env
+*cookies*.txt
+*.session
+*.session-journal
+*.part
+
+# Local backups & IDEs
+older/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
