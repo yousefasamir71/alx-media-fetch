@@ -4,7 +4,7 @@ a = Analysis(
     ['alx_media_fetch.py'],
     pathex=[],
     binaries=[],
-    datas=[('assets/icon.ico', 'assets'), ('assets/icon.png', 'assets')],
+    datas=[('assets/icon.ico', 'assets'), ('assets/icon.png', 'assets'), ('assets/yousef_avatar.png', 'assets')],
     hiddenimports=[],
     hookspath=[],
     hooksconfig={},

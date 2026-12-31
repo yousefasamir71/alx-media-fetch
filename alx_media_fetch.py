@@ -1,6 +1,8 @@
 import json
 import os
 import re
+import shutil
+import time
 import subprocess
 import sys
 import tempfile
@@ -9,12 +11,14 @@ import urllib.request
 import zipfile
 from collections import deque
 
-from PySide6.QtCore import QSettings, QSize, Qt, QThread, Signal
+from PySide6.QtCore import QSettings, QSize, Qt, QThread, QTime, Signal
 from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPalette, QPixmap
 from PySide6.QtWidgets import (
+    QAbstractSpinBox,
     QApplication,
     QCheckBox,
     QComboBox,
+    QDateTimeEdit,
     QDialog,
     QDialogButtonBox,
     QFileDialog,
@@ -30,6 +34,8 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QSpinBox,
+    QTimeEdit,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
@@ -49,7 +55,7 @@ else:
         pass
 
 APP_NAME = "ALX Media Fetch"
-APP_VERSION = "2.1.1"
+APP_VERSION = "2.2.4"
 DEV_CREDIT = "Developed by Eng. Yousef Samir"
 ICON_NAME = "assets/icon.ico"
 LOGO_PNG_NAME = "assets/icon.png"
@@ -110,9 +116,13 @@ TRANSLATIONS = {
         "card_btn_wait": "⏳ انتظار…",
         "menu_retry": "🔄 إعادة التحميل",
         "set_auto_dl": "⚡ بدء التحميل تلقائياً فور لصق أو إضافة رابط",
-        "trim_lbl": "✂️ قص:",
-        "trim_start_ph": "من 00:00",
-        "trim_end_ph": "إلى 00:00",
+        "trim_lbl": "✂️ قص (س:د:ث):",
+        "trim_from": "من",
+        "trim_to": "إلى",
+        "trim_tip": "ساعات : دقائق : ثواني — اضغط على الساعات أو الدقائق أو الثواني واستخدم الأسهم ▲▼ (00:00:00 = الفيديو كامل)",
+        "trim_reset_tip": "إلغاء وقت القص (إرجاع إلى 00:00:00)",
+        "trim_start_ph": "من 00:30",
+        "trim_end_ph": "إلى 01:45",
         "dl_all_btn": "⬇️ تحميل الكل",
         "clear_done_btn": "🧹 تنظيف المنتهي",
         "clear_all_btn": "🗑️ مسح القائمة",
@@ -195,9 +205,13 @@ TRANSLATIONS = {
         "card_btn_wait": "⏳ Queued…",
         "menu_retry": "🔄 Retry Download",
         "set_auto_dl": "⚡ Auto-start download immediately when adding/pasting a URL",
-        "trim_lbl": "✂️ Trim:",
-        "trim_start_ph": "Start 00:00",
-        "trim_end_ph": "End 00:00",
+        "trim_lbl": "✂️ Trim (H:M:S):",
+        "trim_from": "From",
+        "trim_to": "To",
+        "trim_tip": "Hours : Minutes : Seconds — click H, M, or S and use ▲▼ arrows (00:00:00 = full video)",
+        "trim_reset_tip": "Reset trim time (00:00:00)",
+        "trim_start_ph": "From 00:30",
+        "trim_end_ph": "To 01:45",
         "dl_all_btn": "⬇️ Download All",
         "clear_done_btn": "🧹 Clear Finished",
         "clear_all_btn": "🗑️ Clear All",
@@ -275,7 +289,8 @@ DEST_RE = re.compile(r"\[download\] Destination:\s+(.+)")
 MERGE_RE = re.compile(r'\[Merger\] Merging formats into\s+"(.+)"')
 AUDIO_RE = re.compile(r"\[ExtractAudio\] Destination:\s+(.+)")
 PL_RE = re.compile(r"\[download\] Downloading (?:item|video) (\d+) of (\d+)")
-TIME_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{2})$")
+TIME_RE = re.compile(r"^(?:(\d{1,2}):)?(\d{1,2}):(\d{1,2})$")
+FINAL_FILE_MARKER = "__ALX_FINAL_FILE__:"
 
 
 def log(msg):
@@ -324,10 +339,28 @@ def format_duration(seconds):
 
 
 def parse_timestamp(text):
-    """Validate MM:SS or HH:MM:SS timestamp. Returns (normalized_str, total_seconds) or (None, None)."""
+    """Parse flexible timestamps: HH:MM:SS, MM:SS, M:S, '2m', or plain seconds ('90').
+    Returns (normalized_str, total_seconds) or (None, None)."""
     raw = (text or "").strip()
     if not raw:
         return None, None
+    # Convert Arabic-Indic digits (٠١٢٣٤٥٦٧٨٩) to ASCII digits
+    raw = raw.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789"))
+    # Support '2m' / '1.5m' shorthand for minutes
+    mm_short = re.match(r"^(\d+(?:\.\d+)?)\s*[mMد]$", raw)
+    if mm_short:
+        total = int(round(float(mm_short.group(1)) * 60))
+        h, rem = divmod(total, 3600)
+        mn, sec = divmod(rem, 60)
+        norm = f"{h:02d}:{mn:02d}:{sec:02d}" if h else f"{mn:02d}:{sec:02d}"
+        return norm, total
+    # Support plain integer seconds (e.g. "90" -> "01:30", "15" -> "00:15")
+    if re.match(r"^\d+$", raw):
+        total = int(raw)
+        h, rem = divmod(total, 3600)
+        mn, sec = divmod(rem, 60)
+        norm = f"{h:02d}:{mn:02d}:{sec:02d}" if h else f"{mn:02d}:{sec:02d}"
+        return norm, total
     m = TIME_RE.match(raw)
     if not m:
         return None, None
@@ -692,21 +725,45 @@ class DownloadWorker(QThread):
             log(traceback.format_exc())
             self.failed.emit(self.item_id, "")
 
-    def _run(self):
+    def _find_ffmpeg_dir(self):
+        if os.path.exists(os.path.join(TOOLS_DIR, "ffmpeg.exe")):
+            return TOOLS_DIR
+        ff = shutil.which("ffmpeg")
+        if ff:
+            return os.path.dirname(ff)
+        return None
+
+    def _build_cmd(self, extra_flags=None):
         cmd = ytdlp_base_cmd(lambda m: self.progress.emit(self.item_id, 0, m)) + [self.url]
 
         playlist_flag = "--yes-playlist" if self.download_playlist else "--no-playlist"
+        is_trimmed = bool(self.clip_start or self.clip_end)
+        if is_trimmed:
+            s_tag = (self.clip_start or "00-00").replace(":", "-")
+            e_tag = (self.clip_end or "end").replace(":", "-")
+            out_tpl = os.path.join(self.outdir, f"%(title).65B [{s_tag}_{e_tag}].%(ext)s")
+        else:
+            out_tpl = os.path.join(self.outdir, "%(title).80B.%(ext)s")
+
         cmd += [
             "--newline",
+            "--no-simulate",
+            "--print",
+            f"after_move:{FINAL_FILE_MARKER}%(filepath)s",
             playlist_flag,
             "--retries",
+            "5",
+            "--fragment-retries",
+            "5",
+            "--extractor-retries",
             "3",
             "--windows-filenames",
             "-o",
-            os.path.join(self.outdir, "%(title).80B.%(ext)s"),
+            out_tpl,
         ]
-        if FROZEN and os.path.exists(os.path.join(TOOLS_DIR, "ffmpeg.exe")):
-            cmd += ["--ffmpeg-location", TOOLS_DIR]
+        ff_dir = self._find_ffmpeg_dir()
+        if ff_dir:
+            cmd += ["--ffmpeg-location", ff_dir]
 
         is_audio = self.format_spec.startswith("audio:")
         if is_audio:
@@ -728,16 +785,27 @@ class DownloadWorker(QThread):
         if self.sponsorblock:
             cmd += ["--sponsorblock-remove", "sponsor"]
 
-        if self.clip_start or self.clip_end:
+        if is_trimmed:
             start_s = self.clip_start or "00:00"
             end_s = self.clip_end or "inf"
-            cmd += ["--download-sections", f"*{start_s}-{end_s}", "--force-keyframes-at-cuts"]
+            cmd += [
+                "--download-sections",
+                f"*{start_s}-{end_s}",
+                "--force-keyframes-at-cuts",
+                "--force-overwrites",
+            ]
+
+        if extra_flags:
+            cmd += extra_flags
 
         cmd += cookie_args_for(self.url, self.browser_cookies)
-        log("CMD> " + " ".join(cmd))
+        return cmd
 
+    def _exec_ytdlp(self, cmd):
+        log("CMD> " + " ".join(cmd))
         proc_env = os.environ.copy()
         proc_env["PYTHONIOENCODING"] = "utf-8"
+        proc_env["PYTHONUTF8"] = "1"
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -757,13 +825,18 @@ class DownloadWorker(QThread):
                 pass
             proc.wait()
             self._proc = None
-            self.stopped.emit(self.item_id)
-            return
+            return -1, deque(), None, None, None
 
-        recent = deque(maxlen=12)
-        final_file, first_dest = None, None
+        recent = deque(maxlen=25)
+        printed_file, final_file, first_dest = None, None, None
         for line in proc.stdout:
-            recent.append(line.rstrip())
+            sline = line.rstrip()
+            recent.append(sline)
+            if sline.startswith(FINAL_FILE_MARKER):
+                cand = sline[len(FINAL_FILE_MARKER):].strip().strip('"')
+                if cand and cand != "NA":
+                    printed_file = cand
+                continue
             mm = MERGE_RE.search(line)
             if mm:
                 final_file = mm.group(1).strip()
@@ -787,26 +860,76 @@ class DownloadWorker(QThread):
                     self.is_playlist = True
                     self.pl_progress.emit(self.item_id, int(pm.group(1)) - 1, self.pl_total)
 
-        proc.wait()
+        rc = proc.wait()
         self._proc = None
+        return rc, recent, printed_file, final_file, first_dest
+
+    def _find_newest_file(self, started_at):
+        try:
+            cands = []
+            for name in os.listdir(self.outdir):
+                if name.endswith((".part", ".ytdl", ".temp")):
+                    continue
+                full = os.path.join(self.outdir, name)
+                if os.path.isfile(full):
+                    mt = os.path.getmtime(full)
+                    if mt >= started_at - 2.0:
+                        cands.append((mt, full))
+            if cands:
+                cands.sort(reverse=True)
+                return cands[0][1]
+        except Exception:
+            pass
+        return None
+
+    def _run(self):
+        started_at = time.time()
+        cmd = self._build_cmd()
+        rc, recent, printed_file, final_file, first_dest = self._exec_ytdlp(cmd)
 
         if self._cancelled:
             self.stopped.emit(self.item_id)
             return
 
-        if proc.returncode == 0:
+        # Self-healing automatic retry with cleared yt-dlp cache on first-run transient failure
+        if rc != 0 and not self._cancelled:
+            log("First attempt failed; clearing yt-dlp cache and retrying automatically...")
+            self.progress.emit(self.item_id, 0, "🔄 جاري إعادة المحاولة تلقائياً…")
+            cmd_retry = self._build_cmd(extra_flags=["--rm-cache-dir"])
+            rc, recent, printed_file, final_file, first_dest = self._exec_ytdlp(cmd_retry)
+            if self._cancelled:
+                self.stopped.emit(self.item_id)
+                return
+
+        if rc == 0:
             if self.is_playlist:
                 self.pl_progress.emit(self.item_id, self.pl_total, self.pl_total)
                 self.done.emit(self.item_id, f"✅ Playlist ({self.pl_total})", "")
                 return
-            shown = final_file or first_dest
+
+            # Pick the most reliable existing file path
+            shown = None
+            for cand in (printed_file, final_file, first_dest):
+                if cand and os.path.exists(cand):
+                    shown = cand
+                    break
+            if not shown:
+                shown = self._find_newest_file(started_at) or printed_file or final_file or first_dest
+
             if shown:
                 name = re.sub(r"\.f\d+(\.[A-Za-z0-9]+)$", r"\1", os.path.basename(shown))
                 self.done.emit(self.item_id, f"✅ {name}", shown)
             else:
                 self.done.emit(self.item_id, "✅ Done", "")
         else:
-            log("\n".join(recent))
+            err_dump = "\n".join(recent)
+            log(err_dump)
+            try:
+                os.makedirs(TOOLS_DIR, exist_ok=True)
+                with open(os.path.join(TOOLS_DIR, "last_error.log"), "w", encoding="utf-8") as ef:
+                    ef.write(err_dump + "\n")
+            except Exception:
+                pass
             self.failed.emit(self.item_id, "")
 
 
@@ -1084,6 +1207,16 @@ QLabel#footer   { color: #5c5c70; font-size: 11px; }
 QLabel#dev      { color: #9aa0b5; font-size: 12px; }
 QLabel#pl       { color: #b39dff; font-weight: 600; }
 QLineEdit, QSpinBox { background: #14141d; border: 1px solid #2b2b3d; border-radius: 10px; padding: 8px 12px; font-size: 13px; color: #e8e8f0; }
+QFrame#timeBox { background: #14141d; border: 1px solid #2b2b3d; border-radius: 8px; }
+QFrame#timeBox:hover { border: 1px solid #4f8cff; }
+QLineEdit#timeLine { background: transparent; border: none; border-radius: 0px; padding: 0px 4px; margin: 0px; font-family: "Consolas", "Cascadia Mono", monospace; font-size: 13px; font-weight: 600; color: #e8e8f0; selection-background-color: #4f8cff; selection-color: #ffffff; }
+QLineEdit#timeLine:focus { border: none; }
+QFrame#aboutDevCard { background: #14141d; border: 1px solid #2b2b3d; border-radius: 10px; }
+QFrame#aboutDivider { background: #2b2b3d; max-height: 1px; }
+QToolButton#timeStepUp { background: #1e1e2c; color: #cbd5e1; border: none; border-left: 1px solid #2b2b3d; border-bottom: 1px solid #2b2b3d; border-top-right-radius: 7px; font-size: 8px; padding: 0px; }
+QToolButton#timeStepDown { background: #1e1e2c; color: #cbd5e1; border: none; border-left: 1px solid #2b2b3d; border-bottom-right-radius: 7px; font-size: 8px; padding: 0px; }
+QToolButton#timeStepUp:hover, QToolButton#timeStepDown:hover { background: #2c354d; color: #ffffff; }
+QToolButton#timeStepUp:pressed, QToolButton#timeStepDown:pressed { background: #4f8cff; color: #ffffff; }
 QLineEdit:focus, QSpinBox:focus { border: 1px solid #4f8cff; }
 QComboBox { background: #14141d; border: 1px solid #2b2b3d; border-radius: 8px; padding: 6px 10px; color: #e8e8f0; font-size: 12px; }
 QComboBox:hover { border: 1px solid #3d3d55; }
@@ -1146,6 +1279,16 @@ QLabel#footer   { color: #656d76; font-size: 11px; }
 QLabel#dev      { color: #59636e; font-size: 12px; }
 QLabel#pl       { color: #6639ba; font-weight: 600; }
 QLineEdit, QSpinBox { background: #ffffff; border: 1px solid #d0d7de; border-radius: 10px; padding: 8px 12px; font-size: 13px; color: #1f2328; }
+QFrame#timeBox { background: #ffffff; border: 1px solid #d0d7de; border-radius: 8px; }
+QFrame#timeBox:hover { border: 1px solid #0969da; }
+QLineEdit#timeLine { background: transparent; border: none; border-radius: 0px; padding: 0px 4px; margin: 0px; font-family: "Consolas", "Cascadia Mono", monospace; font-size: 13px; font-weight: 600; color: #1f2328; selection-background-color: #0969da; selection-color: #ffffff; }
+QLineEdit#timeLine:focus { border: none; }
+QFrame#aboutDevCard { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 10px; }
+QFrame#aboutDivider { background: #d0d7de; max-height: 1px; }
+QToolButton#timeStepUp { background: #f3f4f6; color: #374151; border: none; border-left: 1px solid #d0d7de; border-bottom: 1px solid #d0d7de; border-top-right-radius: 7px; font-size: 8px; padding: 0px; }
+QToolButton#timeStepDown { background: #f3f4f6; color: #374151; border: none; border-left: 1px solid #d0d7de; border-bottom-right-radius: 7px; font-size: 8px; padding: 0px; }
+QToolButton#timeStepUp:hover, QToolButton#timeStepDown:hover { background: #e5e7eb; color: #0969da; }
+QToolButton#timeStepUp:pressed, QToolButton#timeStepDown:pressed { background: #0969da; color: #ffffff; }
 QLineEdit:focus, QSpinBox:focus { border: 1px solid #0969da; }
 QComboBox { background: #ffffff; border: 1px solid #d0d7de; border-radius: 8px; padding: 6px 10px; color: #1f2328; font-size: 12px; }
 QComboBox:hover { border: 1px solid #0969da; }
@@ -1232,6 +1375,241 @@ def apply_theme(app, mode="dark"):
 # Main Application Window
 # ══════════════════════════════════════════════════════════════════════
 
+class _TimeLineEdit(QLineEdit):
+    """QLineEdit with Up/Down arrow and mouse-wheel stepping delegated to parent TimeSpinner."""
+
+    def __init__(self, spinner):
+        super().__init__("00:00:00", spinner)
+        self._spinner = spinner
+
+    def keyPressEvent(self, event):
+        if event.key() == Qt.Key_Up:
+            self._spinner._step(1)
+            return
+        if event.key() == Qt.Key_Down:
+            self._spinner._step(-1)
+            return
+        super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        delta = 1 if event.angleDelta().y() > 0 else -1
+        self._spinner._step(delta)
+        event.accept()
+
+
+class TimeSpinner(QFrame):
+    """Sleek always-clickable HH:MM:SS picker backed by QLineEdit + high-contrast ▲/▼ buttons."""
+
+    timeChanged = Signal(QTime)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setObjectName("timeBox")
+        self.setLayoutDirection(Qt.LeftToRight)
+        self.setFixedHeight(34)
+        self.setFixedWidth(122)
+        self._last_section = 1  # 0=H, 1=M (default), 2=S
+
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(4, 1, 0, 1)
+        lay.setSpacing(0)
+
+        self.edit = _TimeLineEdit(self)
+        self.edit.setObjectName("timeLine")
+        self.edit.setLayoutDirection(Qt.LeftToRight)
+        self.edit.setAlignment(Qt.AlignCenter)
+        self.edit.setFixedHeight(30)
+        self.edit.setInputMask("99:99:99;0")
+        self.edit.setText("00:00:00")
+        self.edit.textChanged.connect(self._on_text_changed)
+        self.edit.editingFinished.connect(self._normalize)
+        self.edit.cursorPositionChanged.connect(self._track_section)
+        lay.addWidget(self.edit, 1)
+
+        btns = QVBoxLayout()
+        btns.setContentsMargins(0, 0, 0, 0)
+        btns.setSpacing(0)
+
+        self.up_btn = QToolButton()
+        self.up_btn.setObjectName("timeStepUp")
+        self.up_btn.setText("▲")
+        self.up_btn.setFixedSize(22, 16)
+        self.up_btn.setAutoRepeat(True)
+        self.up_btn.setAutoRepeatDelay(300)
+        self.up_btn.setAutoRepeatInterval(60)
+        self.up_btn.setFocusPolicy(Qt.NoFocus)
+        self.up_btn.clicked.connect(lambda: self._step(1))
+
+        self.dn_btn = QToolButton()
+        self.dn_btn.setObjectName("timeStepDown")
+        self.dn_btn.setText("▼")
+        self.dn_btn.setFixedSize(22, 16)
+        self.dn_btn.setAutoRepeat(True)
+        self.dn_btn.setAutoRepeatDelay(300)
+        self.dn_btn.setAutoRepeatInterval(60)
+        self.dn_btn.setFocusPolicy(Qt.NoFocus)
+        self.dn_btn.clicked.connect(lambda: self._step(-1))
+
+        btns.addWidget(self.up_btn)
+        btns.addWidget(self.dn_btn)
+        lay.addLayout(btns)
+
+    def _track_section(self, _old, new_pos):
+        if new_pos <= 2:
+            self._last_section = 0
+        elif new_pos <= 5:
+            self._last_section = 1
+        else:
+            self._last_section = 2
+
+    def _parse_hms(self):
+        parts = self.edit.text().split(":")
+        vals = []
+        for p in (parts + ["0", "0", "0"])[:3]:
+            digits = re.sub(r"\D", "", p)
+            vals.append(int(digits) if digits else 0)
+        h = max(0, min(23, vals[0]))
+        m = max(0, min(59, vals[1]))
+        s = max(0, min(59, vals[2]))
+        return h, m, s
+
+    def _normalize(self):
+        h, m, s = self._parse_hms()
+        formatted = f"{h:02d}:{m:02d}:{s:02d}"
+        if self.edit.text() != formatted:
+            self.edit.blockSignals(True)
+            self.edit.setText(formatted)
+            self.edit.blockSignals(False)
+            self.timeChanged.emit(QTime(h, m, s))
+
+    def _on_text_changed(self, _txt):
+        h, m, s = self._parse_hms()
+        self.timeChanged.emit(QTime(h, m, s))
+
+    def _step(self, delta):
+        sec = self._last_section if self.edit.hasFocus() else self._last_section
+        h, m, s = self._parse_hms()
+        total = h * 3600 + m * 60 + s
+        step_secs = 3600 if sec == 0 else (60 if sec == 1 else 1)
+        total = max(0, min(23 * 3600 + 59 * 60 + 59, total + delta * step_secs))
+        nh, rem = divmod(total, 3600)
+        nm, ns = divmod(rem, 60)
+        self.edit.blockSignals(True)
+        self.edit.setText(f"{nh:02d}:{nm:02d}:{ns:02d}")
+        self.edit.blockSignals(False)
+        sel_start = 0 if sec == 0 else (3 if sec == 1 else 6)
+        self.edit.setFocus()
+        self.edit.setSelection(sel_start, 2)
+        self.timeChanged.emit(QTime(nh, nm, ns))
+
+    def time(self):
+        h, m, s = self._parse_hms()
+        return QTime(h, m, s)
+
+    def setTime(self, t):
+        self.edit.blockSignals(True)
+        self.edit.setText(f"{t.hour():02d}:{t.minute():02d}:{t.second():02d}")
+        self.edit.blockSignals(False)
+        self.timeChanged.emit(t)
+
+    def setToolTip(self, tip):
+        super().setToolTip(tip)
+        self.edit.setToolTip(tip)
+        self.up_btn.setToolTip(tip)
+        self.dn_btn.setToolTip(tip)
+
+
+class AboutDialog(QDialog):
+    """Custom About dialog featuring app info and a clean founder/maintainer card."""
+
+    def __init__(self, lang="ar", parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"{APP_NAME} v{APP_VERSION}")
+        self.setModal(True)
+        self.setFixedWidth(440)
+        self.setLayoutDirection(Qt.RightToLeft if lang == "ar" else Qt.LeftToRight)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(20, 18, 20, 16)
+        root.setSpacing(14)
+
+        # Header row: App icon + Title & Description
+        top = QHBoxLayout()
+        top.setSpacing(14)
+        icon_lbl = QLabel()
+        icon_lbl.setFixedSize(56, 56)
+        icon_lbl.setAlignment(Qt.AlignCenter)
+        icon_path = os.path.join(RESOURCE_DIR, "assets", "icon.png")
+        if os.path.exists(icon_path):
+            pm = QPixmap(icon_path).scaled(56, 56, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            icon_lbl.setPixmap(pm)
+        top.addWidget(icon_lbl, 0, Qt.AlignTop)
+
+        info_col = QVBoxLayout()
+        info_col.setSpacing(6)
+        title_lbl = QLabel(f"<b>{APP_NAME}</b> — v{APP_VERSION}")
+        title_lbl.setStyleSheet("font-size: 15px;")
+        body_dir = "rtl" if lang == "ar" else "ltr"
+        body_lbl = QLabel(f'<div dir="{body_dir}">{TRANSLATIONS[lang]["about_body"]}</div>')
+        body_lbl.setWordWrap(True)
+        body_lbl.setStyleSheet("font-size: 12px; line-height: 1.4;")
+        info_col.addWidget(title_lbl)
+        info_col.addWidget(body_lbl)
+        top.addLayout(info_col, 1)
+        root.addLayout(top)
+
+        # Divider
+        div = QFrame()
+        div.setObjectName("aboutDivider")
+        div.setFrameShape(QFrame.HLine)
+        root.addWidget(div)
+
+        # Developer Card with uncropped transparent founder portrait
+        dev_card = QFrame()
+        dev_card.setObjectName("aboutDevCard")
+        dev_lay = QHBoxLayout(dev_card)
+        dev_lay.setContentsMargins(12, 10, 12, 10)
+        dev_lay.setSpacing(12)
+
+        avatar_lbl = QLabel()
+        avatar_lbl.setFixedSize(62, 62)
+        avatar_lbl.setAlignment(Qt.AlignCenter | Qt.AlignBottom)
+        avatar_path = os.path.join(RESOURCE_DIR, "assets", "yousef_avatar.png")
+        if os.path.exists(avatar_path):
+            apm = QPixmap(avatar_path).scaled(62, 62, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            avatar_lbl.setPixmap(apm)
+            dev_lay.addWidget(avatar_lbl, 0, Qt.AlignVCenter)
+
+        dev_text = QVBoxLayout()
+        dev_text.setSpacing(3)
+        dev_name = QLabel(f"<b>{DEV_CREDIT}</b>")
+        dev_name.setStyleSheet("font-size: 13px;")
+        dev_role = QLabel("Founder & Maintainer · ALX FFF")
+        dev_role.setObjectName("cardMeta")
+        dev_links = QLabel(
+            '<a href="https://yousef.alxfff.com/app-store" style="color:#4f8cff; text-decoration:none;">yousef.alxfff.com/app-store</a>'
+            '  ·  '
+            '<a href="https://github.com/yousefasamir71/alx-media-fetch" style="color:#4f8cff; text-decoration:none;">GitHub</a>'
+        )
+        dev_links.setOpenExternalLinks(True)
+        dev_links.setStyleSheet("font-size: 12px;")
+        dev_text.addWidget(dev_name)
+        dev_text.addWidget(dev_role)
+        dev_text.addWidget(dev_links)
+        dev_lay.addLayout(dev_text, 1)
+        root.addWidget(dev_card)
+
+        # OK button
+        btn_row = QHBoxLayout()
+        btn_row.addStretch()
+        ok_btn = QPushButton("حسناً" if lang == "ar" else "OK")
+        ok_btn.setObjectName("primary")
+        ok_btn.setMinimumWidth(86)
+        ok_btn.clicked.connect(self.accept)
+        btn_row.addWidget(ok_btn)
+        root.addLayout(btn_row)
+
+
 class App(QWidget):
     def __init__(self):
         super().__init__()
@@ -1258,6 +1636,7 @@ class App(QWidget):
         self.queue = []
         self._next_id = 1
         self.setAcceptDrops(True)
+        self._maybe_auto_update_engine()
 
         icon_path = os.path.join(RESOURCE_DIR, ICON_NAME)
         if os.path.exists(icon_path):
@@ -1360,21 +1739,28 @@ class App(QWidget):
         self.subs_chk = QCheckBox()
         self.auto_dl_chk = QCheckBox()
         self.trim_lbl = QLabel()
-        self.trim_start = QLineEdit()
-        self.trim_start.setFixedWidth(92)
-        self.trim_start.setFixedHeight(32)
-        self.trim_end = QLineEdit()
-        self.trim_end.setFixedWidth(92)
-        self.trim_end.setFixedHeight(32)
+        self.trim_from_lbl = QLabel()
+        self.trim_start = TimeSpinner()
+        self.trim_to_lbl = QLabel()
+        self.trim_end = TimeSpinner()
+        self.trim_reset_btn = QPushButton("↺")
+        self.trim_reset_btn.setObjectName("iconBtn")
+        self.trim_reset_btn.setFixedSize(28, 28)
+        self.trim_reset_btn.setEnabled(False)
+        self.trim_reset_btn.clicked.connect(self._reset_trim)
+        self.trim_start.timeChanged.connect(self._on_trim_changed)
+        self.trim_end.timeChanged.connect(self._on_trim_changed)
 
         opts_row.addWidget(self.playlist_chk)
         opts_row.addWidget(self.subs_chk)
         opts_row.addWidget(self.auto_dl_chk)
         opts_row.addStretch()
         opts_row.addWidget(self.trim_lbl)
+        opts_row.addWidget(self.trim_from_lbl)
         opts_row.addWidget(self.trim_start)
-        opts_row.addWidget(QLabel("–"))
+        opts_row.addWidget(self.trim_to_lbl)
         opts_row.addWidget(self.trim_end)
+        opts_row.addWidget(self.trim_reset_btn)
         card_lay.addLayout(opts_row)
 
         self.queue_list = QListWidget()
@@ -1510,8 +1896,11 @@ class App(QWidget):
         self.auto_dl_chk.setText(self._tr("auto_dl_chk"))
         self.auto_dl_chk.setToolTip(self._tr("auto_dl_tip"))
         self.trim_lbl.setText(self._tr("trim_lbl"))
-        self.trim_start.setPlaceholderText(self._tr("trim_start_ph"))
-        self.trim_end.setPlaceholderText(self._tr("trim_end_ph"))
+        self.trim_from_lbl.setText(self._tr("trim_from"))
+        self.trim_to_lbl.setText(self._tr("trim_to"))
+        self.trim_start.setToolTip(self._tr("trim_tip"))
+        self.trim_end.setToolTip(self._tr("trim_tip"))
+        self.trim_reset_btn.setToolTip(self._tr("trim_reset_tip"))
         self.dl_all_btn.setText(self._tr("dl_all_btn"))
         self.clear_btn.setText(self._tr("clear_done_btn"))
         self.clear_all_btn.setText(self._tr("clear_all_btn"))
@@ -1597,18 +1986,8 @@ class App(QWidget):
         if "://" not in url:
             url = "https://" + url
 
-        raw_s = self.trim_start.text().strip()
-        raw_e = self.trim_end.text().strip()
-        clip_s, sec_s = parse_timestamp(raw_s)
-        clip_e, sec_e = parse_timestamp(raw_e)
-        if raw_s and clip_s is None:
-            QMessageBox.warning(self, self._tr("warn_time_title"), self._tr("warn_time_start"))
-            return
-        if raw_e and clip_e is None:
-            QMessageBox.warning(self, self._tr("warn_time_title"), self._tr("warn_time_end"))
-            return
-        if sec_s is not None and sec_e is not None and sec_e <= sec_s:
-            QMessageBox.warning(self, self._tr("warn_time_title"), self._tr("warn_time_order"))
+        ok_trim, clip_s, clip_e = self._read_trim_values()
+        if not ok_trim:
             return
 
         tags = []
@@ -1654,8 +2033,7 @@ class App(QWidget):
         self.queue.append(entry)
 
         self.url.clear()
-        self.trim_start.clear()
-        self.trim_end.clear()
+        # Keep trim controls intact if user wants to adjust before clicking Download
         self.url.setFocus()
         self._refresh_buttons()
         self.status.setText(self._tr("status_fetching"))
@@ -1703,9 +2081,61 @@ class App(QWidget):
         else:
             self.queue_single_item(item_id)
 
+    def _on_trim_changed(self, _t=None):
+        ts = self.trim_start.time()
+        te = self.trim_end.time()
+        active = (ts != QTime(0, 0, 0)) or (te != QTime(0, 0, 0))
+        self.trim_reset_btn.setEnabled(active)
+
+    def _reset_trim(self):
+        self.trim_start.setTime(QTime(0, 0, 0))
+        self.trim_end.setTime(QTime(0, 0, 0))
+        self.trim_reset_btn.setEnabled(False)
+
+    def _read_trim_values(self):
+        """Read TimeSpinner start/end. 00:00:00 on both means full video. Returns (ok, clip_s, clip_e)."""
+        ts = self.trim_start.time()
+        te = self.trim_end.time()
+        sec_s = ts.hour() * 3600 + ts.minute() * 60 + ts.second()
+        sec_e = te.hour() * 3600 + te.minute() * 60 + te.second()
+        if sec_s == 0 and sec_e == 0:
+            return True, None, None
+        if sec_e > 0 and sec_e <= sec_s:
+            QMessageBox.warning(self, self._tr("warn_time_title"), self._tr("warn_time_order"))
+            return False, None, None
+        fmt_t = lambda t: t.toString("HH:mm:ss") if t.hour() > 0 else t.toString("mm:ss")
+        clip_s = fmt_t(ts) if sec_s > 0 else "00:00"
+        clip_e = fmt_t(te) if sec_e > 0 else None
+        return True, clip_s, clip_e
+
+    def _apply_live_trim_if_entered(self, entries):
+        """Sync TimeSpinner values to queued entries right before downloading."""
+        ok_trim, clip_s, clip_e = self._read_trim_values()
+        if not ok_trim:
+            return False
+        for d in entries:
+            if clip_s or clip_e:
+                d["clip_start"] = clip_s
+                d["clip_end"] = clip_e
+                tag_str = f"✂️ {clip_s or '00:00'}–{clip_e or 'END'}"
+                cur_tags = d["card"].tags_lbl.text() if hasattr(d["card"], "tags_lbl") else ""
+                if "✂️" in cur_tags:
+                    cur_tags = re.sub(r"✂️\s*\S+", tag_str, cur_tags)
+                else:
+                    cur_tags = f"{cur_tags}  {tag_str}".strip()
+                if hasattr(d["card"], "tags_lbl"):
+                    d["card"].tags_lbl.setText(cur_tags)
+                    d["card"].tags_lbl.setVisible(True)
+            else:
+                d["clip_start"] = None
+                d["clip_end"] = None
+        return True
+
     def queue_single_item(self, item_id):
         d = self._by_id(item_id)
         if not d or d["status"] == "downloading":
+            return
+        if not self._apply_live_trim_if_entered([d]):
             return
         d["status"] = "waiting"
         d["card"].set_status("waiting")
@@ -1719,15 +2149,18 @@ class App(QWidget):
             self.status.setText(self._tr("status_stopping"))
 
     def download_all(self):
-        queued_any = False
-        for d in self.queue:
-            if d["status"] in ("ready", "loading", "stopped", "failed"):
-                d["status"] = "waiting"
-                d["card"].set_status("waiting")
-                queued_any = True
-        if queued_any:
-            self._refresh_buttons()
-            self.process_next()
+        targets = [d for d in self.queue if d["status"] in ("ready", "loading", "stopped", "failed", "done")]
+        pending_targets = [d for d in self.queue if d["status"] in ("ready", "loading", "stopped", "failed")]
+        active_list = pending_targets or (targets if self.trim_chk.isChecked() else [])
+        if not active_list:
+            return
+        if not self._apply_live_trim_if_entered(active_list):
+            return
+        for d in active_list:
+            d["status"] = "waiting"
+            d["card"].set_status("waiting")
+        self._refresh_buttons()
+        self.process_next()
 
     def process_next(self):
         while len(self.active_workers) < self.max_concurrent:
@@ -1899,6 +2332,21 @@ class App(QWidget):
 
     # ══════════ Toolbar & System Actions ══════════
 
+    def _maybe_auto_update_engine(self):
+        """Silently check/update yt-dlp in background once every 24h on startup (no popup)."""
+        try:
+            last_ts = float(self.settings.value("last_engine_check", 0) or 0)
+        except (TypeError, ValueError):
+            last_ts = 0.0
+        if time.time() - last_ts < 86400:
+            return
+        self.settings.setValue("last_engine_check", int(time.time()))
+        self._bg_update_worker = UpdateEngineWorker()
+        self._bg_update_worker.finished_status.connect(
+            lambda ok, code: log(f"Background engine check: ok={ok}, code={code}")
+        )
+        self._bg_update_worker.start()
+
     def update_engine(self):
         if self.update_worker and self.update_worker.isRunning():
             return
@@ -1906,6 +2354,7 @@ class App(QWidget):
         self.update_btn.setText(self._tr("updating_btn"))
         self.status.setStyleSheet("")
         self.status.setText(self._tr("status_updating"))
+        self.settings.setValue("last_engine_check", int(time.time()))
         self.update_worker = UpdateEngineWorker()
         self.update_worker.finished_status.connect(self._on_engine_updated)
         self.update_worker.start()
@@ -1964,26 +2413,31 @@ class App(QWidget):
         if not (path and os.path.exists(path)):
             QMessageBox.information(self, self._tr("no_file_title"), self._tr("no_file_msg"))
             return
+        norm = os.path.normpath(os.path.abspath(path))
         if sys.platform == "win32":
-            subprocess.Popen(["explorer", f"/select,{os.path.normpath(path)}"])
+            # Proper quoting prevents Windows Explorer from falling back to Documents on brackets/spaces
+            subprocess.Popen(f'explorer /select,"{norm}"')
         elif sys.platform == "darwin":
-            subprocess.Popen(["open", "-R", path])
+            subprocess.Popen(["open", "-R", norm])
         else:
-            subprocess.Popen(["xdg-open", os.path.dirname(path)])
+            subprocess.Popen(["xdg-open", os.path.dirname(norm)])
 
     def open_file(self):
-        self._reveal_path(self.last_file)
+        path = self.last_file
+        if not (path and os.path.exists(path)):
+            QMessageBox.information(self, self._tr("no_file_title"), self._tr("no_file_msg"))
+            return
+        norm = os.path.normpath(os.path.abspath(path))
+        if sys.platform == "win32" and hasattr(os, "startfile"):
+            os.startfile(norm)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", norm])
+        else:
+            subprocess.Popen(["xdg-open", norm])
 
     def show_about(self):
-        QMessageBox.about(
-            self,
-            f"{APP_NAME} v{APP_VERSION}",
-            f"<b>{APP_NAME}</b> — v{APP_VERSION}<br><br>"
-            f"{self._tr('about_body')}<br><br>"
-            f"<b>{DEV_CREDIT}</b><br>"
-            '<a href="https://yousef.alxfff.com/app-store" style="color:#4f8cff;">yousef.alxfff.com/app-store</a> · '
-            '<a href="https://github.com/yousefasamir71/alx-media-fetch" style="color:#4f8cff;">GitHub</a>',
-        )
+        dlg = AboutDialog(self.lang, self)
+        dlg.exec()
 
     def dragEnterEvent(self, event):
         md = event.mimeData()
