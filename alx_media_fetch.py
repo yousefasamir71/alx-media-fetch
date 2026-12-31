@@ -55,7 +55,7 @@ else:
         pass
 
 APP_NAME = "ALX Media Fetch"
-APP_VERSION = "2.2.5"
+APP_VERSION = "2.2.6"
 DEV_CREDIT = "Developed by Eng. Yousef Samir"
 ICON_NAME = "assets/icon.ico"
 LOGO_PNG_NAME = "assets/icon.png"
@@ -733,7 +733,7 @@ class DownloadWorker(QThread):
             return os.path.dirname(ff)
         return None
 
-    def _build_cmd(self, extra_flags=None):
+    def _build_cmd(self, extra_flags=None, skip_subs=False):
         cmd = ytdlp_base_cmd(lambda m: self.progress.emit(self.item_id, 0, m)) + [self.url]
 
         playlist_flag = "--yes-playlist" if self.download_playlist else "--no-playlist"
@@ -772,7 +772,7 @@ class DownloadWorker(QThread):
             cmd += ["-f", "ba/b", "-x", "--audio-format", audio_fmt]
         else:
             cmd += ["-f", self.format_spec, "--merge-output-format", "mp4"]
-            if self.subtitles:
+            if self.subtitles and not skip_subs:
                 cmd += [
                     "--write-subs",
                     "--write-auto-subs",
@@ -780,8 +780,6 @@ class DownloadWorker(QThread):
                     "ar,en",
                     "--sleep-subtitles",
                     "2",
-                    "--convert-subs",
-                    "srt",
                     "--embed-subs",
                 ]
 
@@ -897,11 +895,26 @@ class DownloadWorker(QThread):
         # If a playlist downloaded items and only exited non-zero due to --ignore-errors skipping 1 unavailable item
         pl_partial_ok = self.is_playlist and bool(printed_file or final_file)
 
+        subs_fallback_used = False
+        # If subtitles caused failure (e.g., YouTube HTTP 429 on /api/timedtext or embed error), retry cleanly without subtitles
+        if rc != 0 and not self._cancelled and not pl_partial_ok and self.subtitles:
+            err_txt = "\n".join(recent).lower()
+            if any(k in err_txt for k in ("subtitle", "timedtext", "429", "vtt", "srt", "embed")):
+                log("Subtitle fetch/embed failed (likely YouTube 429); retrying video cleanly without subtitles...")
+                self.progress.emit(self.item_id, 0, "🔄 تعذّر جلب الترجمة — جاري تحميل الفيديو بدون ترجمة…")
+                cmd_nosub = self._build_cmd(skip_subs=True)
+                rc, recent, printed_file, final_file, first_dest = self._exec_ytdlp(cmd_nosub)
+                if self._cancelled:
+                    self.stopped.emit(self.item_id)
+                    return
+                subs_fallback_used = (rc == 0)
+                pl_partial_ok = self.is_playlist and bool(printed_file or final_file)
+
         # Self-healing automatic retry with cleared yt-dlp cache on first-run transient failure
         if rc != 0 and not self._cancelled and not pl_partial_ok:
             log("First attempt failed; clearing yt-dlp cache and retrying automatically...")
             self.progress.emit(self.item_id, 0, "🔄 جاري إعادة المحاولة تلقائياً…")
-            cmd_retry = self._build_cmd(extra_flags=["--rm-cache-dir"])
+            cmd_retry = self._build_cmd(extra_flags=["--rm-cache-dir"], skip_subs=self.subtitles)
             rc, recent, printed_file, final_file, first_dest = self._exec_ytdlp(cmd_retry)
             if self._cancelled:
                 self.stopped.emit(self.item_id)
