@@ -55,7 +55,7 @@ else:
         pass
 
 APP_NAME = "ALX Media Fetch"
-APP_VERSION = "2.2.4"
+APP_VERSION = "2.2.5"
 DEV_CREDIT = "Developed by Eng. Yousef Samir"
 ICON_NAME = "assets/icon.ico"
 LOGO_PNG_NAME = "assets/icon.png"
@@ -751,6 +751,7 @@ class DownloadWorker(QThread):
             "--print",
             f"after_move:{FINAL_FILE_MARKER}%(filepath)s",
             playlist_flag,
+            *(["--ignore-errors"] if self.download_playlist else []),
             "--retries",
             "5",
             "--fragment-retries",
@@ -776,7 +777,9 @@ class DownloadWorker(QThread):
                     "--write-subs",
                     "--write-auto-subs",
                     "--sub-langs",
-                    "ar.*,ar,en.*,en",
+                    "ar,en",
+                    "--sleep-subtitles",
+                    "2",
                     "--convert-subs",
                     "srt",
                     "--embed-subs",
@@ -891,8 +894,11 @@ class DownloadWorker(QThread):
             self.stopped.emit(self.item_id)
             return
 
+        # If a playlist downloaded items and only exited non-zero due to --ignore-errors skipping 1 unavailable item
+        pl_partial_ok = self.is_playlist and bool(printed_file or final_file)
+
         # Self-healing automatic retry with cleared yt-dlp cache on first-run transient failure
-        if rc != 0 and not self._cancelled:
+        if rc != 0 and not self._cancelled and not pl_partial_ok:
             log("First attempt failed; clearing yt-dlp cache and retrying automatically...")
             self.progress.emit(self.item_id, 0, "🔄 جاري إعادة المحاولة تلقائياً…")
             cmd_retry = self._build_cmd(extra_flags=["--rm-cache-dir"])
@@ -900,8 +906,9 @@ class DownloadWorker(QThread):
             if self._cancelled:
                 self.stopped.emit(self.item_id)
                 return
+            pl_partial_ok = self.is_playlist and bool(printed_file or final_file)
 
-        if rc == 0:
+        if rc == 0 or pl_partial_ok:
             if self.is_playlist:
                 self.pl_progress.emit(self.item_id, self.pl_total, self.pl_total)
                 self.done.emit(self.item_id, f"✅ Playlist ({self.pl_total})", "")
@@ -2109,26 +2116,32 @@ class App(QWidget):
         return True, clip_s, clip_e
 
     def _apply_live_trim_if_entered(self, entries):
-        """Sync TimeSpinner values to queued entries right before downloading."""
+        """Sync live options (Playlist, Subtitles, SponsorBlock, Trim) to queued entries before downloading."""
         ok_trim, clip_s, clip_e = self._read_trim_values()
         if not ok_trim:
             return False
+        want_pl = self.playlist_chk.isChecked()
+        want_subs = self.subs_chk.isChecked()
+        want_sb = self.sponsorblock
         for d in entries:
+            d["playlist"] = want_pl
+            d["subtitles"] = want_subs
+            d["sponsorblock"] = want_sb
+            d["clip_start"] = clip_s if (clip_s or clip_e) else None
+            d["clip_end"] = clip_e if (clip_s or clip_e) else None
+            tags = []
+            if want_pl:
+                tags.append("🎬 Playlist")
+            if want_subs:
+                tags.append("💬 Subtitles")
+            if want_sb:
+                tags.append("🛡️ SponsorBlock")
             if clip_s or clip_e:
-                d["clip_start"] = clip_s
-                d["clip_end"] = clip_e
-                tag_str = f"✂️ {clip_s or '00:00'}–{clip_e or 'END'}"
-                cur_tags = d["card"].tags_lbl.text() if hasattr(d["card"], "tags_lbl") else ""
-                if "✂️" in cur_tags:
-                    cur_tags = re.sub(r"✂️\s*\S+", tag_str, cur_tags)
-                else:
-                    cur_tags = f"{cur_tags}  {tag_str}".strip()
-                if hasattr(d["card"], "tags_lbl"):
-                    d["card"].tags_lbl.setText(cur_tags)
-                    d["card"].tags_lbl.setVisible(True)
-            else:
-                d["clip_start"] = None
-                d["clip_end"] = None
+                tags.append(f"✂️ {clip_s or '00:00'}–{clip_e or 'END'}")
+            if hasattr(d["card"], "tags_lbl"):
+                tag_txt = "  ".join(tags)
+                d["card"].tags_lbl.setText(tag_txt)
+                d["card"].tags_lbl.setVisible(bool(tag_txt))
         return True
 
     def queue_single_item(self, item_id):
